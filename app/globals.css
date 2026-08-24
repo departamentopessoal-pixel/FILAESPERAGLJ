@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  background-color: #F6FBF7;
+  color: #293830;
+}
+
+@layer utilities {
+  .ticket-notch {
+    background-image: radial-gradient(circle at 0 50%, transparent 8px, #F6FBF7 8.5px),
+      radial-gradient(circle at 100% 50%, transparent 8px, #F6FBF7 8.5px);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -12px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.animate-toast-in {
+  animation: toast-in 0.25s ease-out;
+}
