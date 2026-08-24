@@ -162,6 +162,31 @@ function Painel() {
       .eq("id", id);
   }
 
+  async function excluirPaciente(id: string, nome: string) {
+    const confirmar = window.confirm(
+      `Excluir ${nome} da fila? Essa ação não pode ser desfeita.`
+    );
+    if (!confirmar) return;
+
+    setPacientes((atual) => atual.filter((p) => p.id !== id));
+    await supabase.from("pacientes").delete().eq("id", id);
+  }
+
+  async function limparHistoricoCompleto() {
+    const confirmar = window.confirm(
+      "Isso vai apagar TODOS os registros do banco, inclusive os atendimentos já concluídos. Essa ação não pode ser desfeita. Confirma a limpeza completa?"
+    );
+    if (!confirmar) return;
+
+    const confirmarDeNovo = window.confirm(
+      "Tem certeza mesmo? Todo o histórico será perdido permanentemente."
+    );
+    if (!confirmarDeNovo) return;
+
+    setPacientes([]);
+    await supabase.from("pacientes").delete().not("id", "is", null);
+  }
+
   const emAtendimentoCount = useMemo(
     () =>
       pacientes.filter(
@@ -177,13 +202,21 @@ function Painel() {
   return (
     <main className="min-h-screen px-4 py-8 sm:px-8">
       <div className="mx-auto max-w-3xl">
-        <header className="mb-7">
-          <span className="inline-block rounded-full bg-clinic-green-100 px-4 py-1 text-sm font-medium text-clinic-green-700 tracking-wide">
-            Medicina do Trabalho
-          </span>
-          <h1 className="mt-3 font-display text-2xl sm:text-3xl font-semibold text-clinic-text">
-            Painel de Atendimento
-          </h1>
+        <header className="mb-7 flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <span className="inline-block rounded-full bg-clinic-green-100 px-4 py-1 text-sm font-medium text-clinic-green-700 tracking-wide">
+              Medicina do Trabalho
+            </span>
+            <h1 className="mt-3 font-display text-2xl sm:text-3xl font-semibold text-clinic-text">
+              Painel de Atendimento
+            </h1>
+          </div>
+          <button
+            onClick={limparHistoricoCompleto}
+            className="mt-1 text-xs font-medium text-red-600/80 hover:text-red-700 underline underline-offset-4 decoration-red-200"
+          >
+            Limpar histórico completo
+          </button>
         </header>
 
         <div className="flex gap-3 mb-6">
@@ -224,6 +257,7 @@ function Painel() {
                 posicao={index + 1}
                 onAtualizarStatus={atualizarStatus}
                 onConcluir={concluirAtendimentoGeral}
+                onExcluir={excluirPaciente}
               />
             ))}
           </ul>
@@ -238,6 +272,7 @@ function PacienteCard({
   posicao,
   onAtualizarStatus,
   onConcluir,
+  onExcluir,
 }: {
   paciente: Paciente;
   posicao: number;
@@ -251,6 +286,7 @@ function PacienteCard({
     novoStatus: StatusExame
   ) => void;
   onConcluir: (id: string) => void;
+  onExcluir: (id: string, nome: string) => void;
 }) {
   const resolvido = (status: StatusExame) =>
     status === "concluido" || status === "nao_precisa";
@@ -299,6 +335,13 @@ function PacienteCard({
             })}
           </p>
         </div>
+        <button
+          onClick={() => onExcluir(paciente.id, paciente.nome)}
+          className="flex-shrink-0 text-xs font-medium text-clinic-muted hover:text-red-600 transition"
+          title="Excluir da fila"
+        >
+          Excluir
+        </button>
       </div>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2">

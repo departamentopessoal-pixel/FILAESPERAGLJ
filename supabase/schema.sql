@@ -49,3 +49,7 @@ create policy "Permitir inserção para todos"
 create policy "Permitir atualização para todos"
   on public.pacientes for update
   using (true);
+
+create policy "Permitir exclusão para todos"
+  on public.pacientes for delete
+  using (true);
