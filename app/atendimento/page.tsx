@@ -101,8 +101,11 @@ function TelaSenha({ onEntrar }: { onEntrar: () => void }) {
 }
 
 function Painel() {
+  const [aba, setAba] = useState<"fila" | "concluidos">("fila");
   const [pacientes, setPacientes] = useState<Paciente[]>([]);
+  const [concluidos, setConcluidos] = useState<Paciente[]>([]);
   const [carregando, setCarregando] = useState(true);
+  const [carregandoConcluidos, setCarregandoConcluidos] = useState(true);
 
   const carregarFila = useCallback(async () => {
     const { data, error } = await supabase
@@ -117,8 +120,23 @@ function Painel() {
     setCarregando(false);
   }, []);
 
+  const carregarConcluidos = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("pacientes")
+      .select("*")
+      .eq("concluido_geral", true)
+      .order("updated_at", { ascending: false })
+      .limit(200);
+
+    if (!error && data) {
+      setConcluidos(data as Paciente[]);
+    }
+    setCarregandoConcluidos(false);
+  }, []);
+
   useEffect(() => {
     carregarFila();
+    carregarConcluidos();
 
     const canal = supabase
       .channel("pacientes-realtime")
@@ -127,6 +145,7 @@ function Painel() {
         { event: "*", schema: "public", table: "pacientes" },
         () => {
           carregarFila();
+          carregarConcluidos();
         }
       )
       .subscribe();
@@ -134,7 +153,7 @@ function Painel() {
     return () => {
       supabase.removeChannel(canal);
     };
-  }, [carregarFila]);
+  }, [carregarFila, carregarConcluidos]);
 
   async function atualizarStatus(
     id: string,
@@ -155,10 +174,33 @@ function Painel() {
   }
 
   async function concluirAtendimentoGeral(id: string) {
+    const paciente = pacientes.find((p) => p.id === id);
     setPacientes((atual) => atual.filter((p) => p.id !== id));
+    if (paciente) {
+      setConcluidos((atual) => [
+        { ...paciente, concluido_geral: true },
+        ...atual,
+      ]);
+    }
     await supabase
       .from("pacientes")
       .update({ concluido_geral: true, updated_at: new Date().toISOString() })
+      .eq("id", id);
+  }
+
+  async function reabrirAtendimento(id: string) {
+    const paciente = concluidos.find((p) => p.id === id);
+    setConcluidos((atual) => atual.filter((p) => p.id !== id));
+    if (paciente) {
+      setPacientes((atual) =>
+        [...atual, { ...paciente, concluido_geral: false }].sort(
+          (a, b) => a.created_at.localeCompare(b.created_at)
+        )
+      );
+    }
+    await supabase
+      .from("pacientes")
+      .update({ concluido_geral: false, updated_at: new Date().toISOString() })
       .eq("id", id);
   }
 
@@ -169,6 +211,7 @@ function Painel() {
     if (!confirmar) return;
 
     setPacientes((atual) => atual.filter((p) => p.id !== id));
+    setConcluidos((atual) => atual.filter((p) => p.id !== id));
     await supabase.from("pacientes").delete().eq("id", id);
   }
 
@@ -184,6 +227,7 @@ function Painel() {
     if (!confirmarDeNovo) return;
 
     setPacientes([]);
+    setConcluidos([]);
     await supabase.from("pacientes").delete().not("id", "is", null);
   }
 
@@ -236,27 +280,75 @@ function Painel() {
           </div>
         </div>
 
-        {carregando ? (
-          <p className="text-clinic-muted text-sm">Carregando fila...</p>
-        ) : pacientes.length === 0 ? (
+        <div className="flex gap-1 mb-6 rounded-xl bg-clinic-bg border border-clinic-line p-1 w-fit">
+          <button
+            onClick={() => setAba("fila")}
+            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
+              aba === "fila"
+                ? "bg-white text-clinic-text shadow-sm border border-clinic-line"
+                : "text-clinic-muted hover:text-clinic-text"
+            }`}
+          >
+            Na fila
+          </button>
+          <button
+            onClick={() => setAba("concluidos")}
+            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
+              aba === "concluidos"
+                ? "bg-white text-clinic-text shadow-sm border border-clinic-line"
+                : "text-clinic-muted hover:text-clinic-text"
+            }`}
+          >
+            Concluídos{" "}
+            <span className="text-clinic-muted">({concluidos.length})</span>
+          </button>
+        </div>
+
+        {aba === "fila" ? (
+          carregando ? (
+            <p className="text-clinic-muted text-sm">Carregando fila...</p>
+          ) : pacientes.length === 0 ? (
+            <div className="rounded-card border border-dashed border-clinic-line bg-white px-6 py-14 text-center">
+              <p className="font-display text-lg text-clinic-text">
+                Nenhuma pessoa na fila
+              </p>
+              <p className="mt-1 text-sm text-clinic-muted">
+                Assim que alguém for adicionado pela tela de lançamento,
+                aparece aqui.
+              </p>
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-4">
+              {pacientes.map((paciente, index) => (
+                <PacienteCard
+                  key={paciente.id}
+                  paciente={paciente}
+                  posicao={index + 1}
+                  onAtualizarStatus={atualizarStatus}
+                  onConcluir={concluirAtendimentoGeral}
+                  onExcluir={excluirPaciente}
+                />
+              ))}
+            </ul>
+          )
+        ) : carregandoConcluidos ? (
+          <p className="text-clinic-muted text-sm">Carregando concluídos...</p>
+        ) : concluidos.length === 0 ? (
           <div className="rounded-card border border-dashed border-clinic-line bg-white px-6 py-14 text-center">
             <p className="font-display text-lg text-clinic-text">
-              Nenhuma pessoa na fila
+              Nenhum atendimento concluído ainda
             </p>
             <p className="mt-1 text-sm text-clinic-muted">
-              Assim que alguém for adicionado pela tela de lançamento, aparece
-              aqui.
+              Assim que alguém for finalizado, aparece aqui pra conferência.
             </p>
           </div>
         ) : (
-          <ul className="flex flex-col gap-4">
-            {pacientes.map((paciente, index) => (
-              <PacienteCard
+          <ul className="flex flex-col gap-3">
+            {concluidos.map((paciente) => (
+              <ConcluidoCard
                 key={paciente.id}
                 paciente={paciente}
-                posicao={index + 1}
-                onAtualizarStatus={atualizarStatus}
-                onConcluir={concluirAtendimentoGeral}
+                onReabrir={reabrirAtendimento}
                 onExcluir={excluirPaciente}
               />
             ))}
@@ -451,6 +543,82 @@ function PacienteCard({
         </button>
       </div>
     </li>
+  );
+}
+
+function ConcluidoCard({
+  paciente,
+  onReabrir,
+  onExcluir,
+}: {
+  paciente: Paciente;
+  onReabrir: (id: string) => void;
+  onExcluir: (id: string, nome: string) => void;
+}) {
+  return (
+    <li className="rounded-card bg-white border border-clinic-line p-4 flex items-center gap-4">
+      <div className="min-w-0 flex-1">
+        <p className="font-medium text-clinic-text truncate">
+          {paciente.nome}
+        </p>
+        <p className="text-sm text-clinic-muted">
+          {paciente.matricula
+            ? `Matrícula ${paciente.matricula}`
+            : "Sem matrícula"}
+          {" · concluído às "}
+          {new Date(paciente.updated_at).toLocaleTimeString("pt-BR", {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+        </p>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          <MiniBadge label={ANAMNESE_LABEL} status={paciente.status_anamnese} />
+          <MiniBadge
+            label={COLETA_SANGUE_LABEL}
+            status={paciente.status_coleta_sangue}
+          />
+          <MiniBadge
+            label={AUDIOMETRIA_LABEL}
+            status={paciente.status_audiometria}
+          />
+          <MiniBadge
+            label={AVALIACAO_CLINICA_LABEL}
+            status={paciente.status_avaliacao_clinica}
+          />
+        </div>
+      </div>
+      <div className="flex flex-shrink-0 flex-col items-end gap-2">
+        <button
+          onClick={() => onReabrir(paciente.id)}
+          className="text-xs font-medium text-clinic-green-600 hover:text-clinic-green-700 underline underline-offset-4 decoration-clinic-green-200"
+        >
+          Reabrir
+        </button>
+        <button
+          onClick={() => onExcluir(paciente.id, paciente.nome)}
+          className="text-xs font-medium text-clinic-muted hover:text-red-600 transition"
+        >
+          Excluir
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function MiniBadge({ label, status }: { label: string; status: StatusExame }) {
+  const cores: Record<StatusExame, string> = {
+    pendente: "bg-white border border-clinic-line text-clinic-muted",
+    em_atendimento: "bg-clinic-amber-100 text-clinic-amber-600",
+    concluido: "bg-clinic-green-100 text-clinic-green-700",
+    nao_precisa: "bg-clinic-bg border border-clinic-line text-clinic-muted",
+  };
+
+  return (
+    <span
+      className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${cores[status]}`}
+    >
+      {label}
+    </span>
   );
 }
 
