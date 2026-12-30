@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabaseClient";
 
 interface Toast {
   posicao: number;
@@ -27,11 +26,16 @@ export default function LancamentoPage() {
   }, [toast]);
 
   async function carregarTotal() {
-    const { count } = await supabase
-      .from("pacientes")
-      .select("id", { count: "exact", head: true })
-      .eq("concluido_geral", false);
-    setTotalNaFila(count ?? 0);
+    try {
+      const resposta = await fetch("/api/pacientes?total=1", {
+        cache: "no-store",
+      });
+      if (!resposta.ok) return;
+      const { total } = await resposta.json();
+      setTotalNaFila(total);
+    } catch {
+      // Sem conexão: mantém o último total exibido.
+    }
   }
 
   async function adicionarNaFila(e: React.FormEvent) {
@@ -45,24 +49,22 @@ export default function LancamentoPage() {
     }
 
     setEnviando(true);
-    const { count } = await supabase
-      .from("pacientes")
-      .select("id", { count: "exact", head: true })
-      .eq("concluido_geral", false);
-
-    const { error } = await supabase.from("pacientes").insert({
-      nome: nomeLimpo,
-      matricula: matricula.trim() || null,
-    });
-
-    setEnviando(false);
-
-    if (error) {
+    try {
+      const resposta = await fetch("/api/pacientes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nome: nomeLimpo, matricula }),
+      });
+      if (!resposta.ok) throw new Error();
+      const { posicao } = await resposta.json();
+      setToast({ posicao, nome: nomeLimpo });
+    } catch {
       setErro("Não foi possível adicionar à fila. Tente novamente.");
       return;
+    } finally {
+      setEnviando(false);
     }
 
-    setToast({ posicao: (count ?? 0) + 1, nome: nomeLimpo });
     setNome("");
     setMatricula("");
     carregarTotal();

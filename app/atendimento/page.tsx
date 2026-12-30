@@ -1,7 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { supabase } from "@/lib/supabaseClient";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ANAMNESE_LABEL,
   AUDIOMETRIA_LABEL,
@@ -13,40 +12,69 @@ import {
   StatusExame,
 } from "@/lib/types";
 
-const SENHA_KEY = "atendimento_autenticado";
+const SENHA_KEY = "atendimento_senha";
+
+// De quanto em quanto tempo o painel busca novidades no banco.
+const INTERVALO_ATUALIZACAO_MS = 3000;
+
+function chamarApi(senha: string, method = "GET", corpo?: object) {
+  return fetch("/api/pacientes", {
+    method,
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      "x-senha": encodeURIComponent(senha),
+    },
+    body: corpo ? JSON.stringify(corpo) : undefined,
+  });
+}
 
 export default function AtendimentoPage() {
-  const [autenticado, setAutenticado] = useState<boolean | null>(null);
+  // null = ainda não verificado; "" = precisa digitar a senha.
+  const [senha, setSenha] = useState<string | null>(null);
 
   useEffect(() => {
-    setAutenticado(sessionStorage.getItem(SENHA_KEY) === "sim");
+    setSenha(sessionStorage.getItem(SENHA_KEY) ?? "");
   }, []);
 
-  if (autenticado === null) {
+  const sair = useCallback(() => {
+    sessionStorage.removeItem(SENHA_KEY);
+    setSenha("");
+  }, []);
+
+  if (senha === null) {
     return null;
   }
 
-  if (!autenticado) {
-    return <TelaSenha onEntrar={() => setAutenticado(true)} />;
+  if (!senha) {
+    return <TelaSenha onEntrar={setSenha} />;
   }
 
-  return <Painel />;
+  return <Painel senha={senha} onSenhaInvalida={sair} />;
 }
 
-function TelaSenha({ onEntrar }: { onEntrar: () => void }) {
+function TelaSenha({ onEntrar }: { onEntrar: (senha: string) => void }) {
   const [senha, setSenha] = useState("");
-  const [erro, setErro] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [verificando, setVerificando] = useState(false);
 
-  function verificar(e: React.FormEvent) {
+  async function verificar(e: React.FormEvent) {
     e.preventDefault();
-    const senhaCorreta =
-      process.env.NEXT_PUBLIC_ATENDIMENTO_SENHA || "123456";
-
-    if (senha === senhaCorreta) {
-      sessionStorage.setItem(SENHA_KEY, "sim");
-      onEntrar();
-    } else {
-      setErro(true);
+    setVerificando(true);
+    try {
+      const resposta = await chamarApi(senha);
+      if (resposta.ok) {
+        sessionStorage.setItem(SENHA_KEY, senha);
+        onEntrar(senha);
+      } else if (resposta.status === 401) {
+        setErro("Senha incorreta.");
+      } else {
+        setErro("Não foi possível acessar o banco. Tente novamente.");
+      }
+    } catch {
+      setErro("Sem conexão. Tente novamente.");
+    } finally {
+      setVerificando(false);
     }
   }
 
@@ -79,20 +107,19 @@ function TelaSenha({ onEntrar }: { onEntrar: () => void }) {
               value={senha}
               onChange={(e) => {
                 setSenha(e.target.value);
-                setErro(false);
+                setErro(null);
               }}
               autoFocus
               className="w-full rounded-xl border border-clinic-line bg-white px-4 py-3 text-clinic-text outline-none focus:border-clinic-green-400 focus:ring-2 focus:ring-clinic-green-100 transition"
             />
-            {erro && (
-              <p className="mt-1.5 text-sm text-red-600">Senha incorreta.</p>
-            )}
+            {erro && <p className="mt-1.5 text-sm text-red-600">{erro}</p>}
           </div>
           <button
             type="submit"
-            className="w-full rounded-xl bg-clinic-green-500 py-3 text-white font-medium hover:bg-clinic-green-600 transition"
+            disabled={verificando}
+            className="w-full rounded-xl bg-clinic-green-500 py-3 text-white font-medium hover:bg-clinic-green-600 disabled:opacity-60 transition"
           >
-            Entrar
+            {verificando ? "Entrando..." : "Entrar"}
           </button>
         </form>
       </div>
@@ -100,60 +127,85 @@ function TelaSenha({ onEntrar }: { onEntrar: () => void }) {
   );
 }
 
-function Painel() {
+function Painel({
+  senha,
+  onSenhaInvalida,
+}: {
+  senha: string;
+  onSenhaInvalida: () => void;
+}) {
   const [aba, setAba] = useState<"fila" | "concluidos">("fila");
   const [pacientes, setPacientes] = useState<Paciente[]>([]);
   const [concluidos, setConcluidos] = useState<Paciente[]>([]);
   const [carregando, setCarregando] = useState(true);
-  const [carregandoConcluidos, setCarregandoConcluidos] = useState(true);
+  const [falhaConexao, setFalhaConexao] = useState(false);
 
-  const carregarFila = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("pacientes")
-      .select("*")
-      .eq("concluido_geral", false)
-      .order("created_at", { ascending: true });
+  // Evitam que uma busca iniciada antes de um clique desfaça na tela o que
+  // acabou de ser alterado.
+  const versao = useRef(0);
+  const gravando = useRef(0);
 
-    if (!error && data) {
-      setPacientes(data as Paciente[]);
+  const carregar = useCallback(async () => {
+    if (gravando.current > 0) return;
+    const versaoInicial = versao.current;
+    try {
+      const resposta = await chamarApi(senha);
+      if (resposta.status === 401) {
+        onSenhaInvalida();
+        return;
+      }
+      if (!resposta.ok) throw new Error();
+      const dados = await resposta.json();
+      if (versao.current !== versaoInicial) return;
+      setPacientes(dados.fila as Paciente[]);
+      setConcluidos(dados.concluidos as Paciente[]);
+      setFalhaConexao(false);
+      setCarregando(false);
+    } catch {
+      setFalhaConexao(true);
     }
-    setCarregando(false);
-  }, []);
+  }, [senha, onSenhaInvalida]);
 
-  const carregarConcluidos = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("pacientes")
-      .select("*")
-      .eq("concluido_geral", true)
-      .order("updated_at", { ascending: false })
-      .limit(200);
-
-    if (!error && data) {
-      setConcluidos(data as Paciente[]);
+  // Grava no banco e depois recarrega, para a tela sempre refletir o que
+  // ficou salvo de verdade (inclusive se a gravação falhar).
+  async function gravar(method: "PATCH" | "DELETE", corpo: object) {
+    versao.current++;
+    gravando.current++;
+    try {
+      const resposta = await chamarApi(senha, method, corpo);
+      if (!resposta.ok) throw new Error();
+    } catch {
+      window.alert(
+        "Não foi possível salvar a última alteração. Confira a conexão e tente novamente."
+      );
+    } finally {
+      gravando.current--;
+      versao.current++;
     }
-    setCarregandoConcluidos(false);
-  }, []);
+    carregar();
+  }
 
   useEffect(() => {
-    carregarFila();
-    carregarConcluidos();
+    let ativo = true;
+    let timer: ReturnType<typeof setTimeout>;
 
-    const canal = supabase
-      .channel("pacientes-realtime")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "pacientes" },
-        () => {
-          carregarFila();
-          carregarConcluidos();
-        }
-      )
-      .subscribe();
+    // Só busca com a aba visível, para não gastar o plano gratuito à toa.
+    async function ciclo() {
+      if (!document.hidden) await carregar();
+      if (ativo) timer = setTimeout(ciclo, INTERVALO_ATUALIZACAO_MS);
+    }
+    function aoVoltar() {
+      if (!document.hidden) carregar();
+    }
 
+    ciclo();
+    document.addEventListener("visibilitychange", aoVoltar);
     return () => {
-      supabase.removeChannel(canal);
+      ativo = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", aoVoltar);
     };
-  }, [carregarFila, carregarConcluidos]);
+  }, [carregar]);
 
   async function atualizarStatus(
     id: string,
@@ -167,10 +219,7 @@ function Painel() {
     setPacientes((atual) =>
       atual.map((p) => (p.id === id ? { ...p, [campo]: novoStatus } : p))
     );
-    await supabase
-      .from("pacientes")
-      .update({ [campo]: novoStatus, updated_at: new Date().toISOString() })
-      .eq("id", id);
+    await gravar("PATCH", { id, campo, valor: novoStatus });
   }
 
   async function concluirAtendimentoGeral(id: string) {
@@ -182,10 +231,7 @@ function Painel() {
         ...atual,
       ]);
     }
-    await supabase
-      .from("pacientes")
-      .update({ concluido_geral: true, updated_at: new Date().toISOString() })
-      .eq("id", id);
+    await gravar("PATCH", { id, campo: "concluido_geral", valor: true });
   }
 
   async function reabrirAtendimento(id: string) {
@@ -198,10 +244,7 @@ function Painel() {
         )
       );
     }
-    await supabase
-      .from("pacientes")
-      .update({ concluido_geral: false, updated_at: new Date().toISOString() })
-      .eq("id", id);
+    await gravar("PATCH", { id, campo: "concluido_geral", valor: false });
   }
 
   async function excluirPaciente(id: string, nome: string) {
@@ -212,7 +255,7 @@ function Painel() {
 
     setPacientes((atual) => atual.filter((p) => p.id !== id));
     setConcluidos((atual) => atual.filter((p) => p.id !== id));
-    await supabase.from("pacientes").delete().eq("id", id);
+    await gravar("DELETE", { id });
   }
 
   async function limparHistoricoCompleto() {
@@ -228,7 +271,7 @@ function Painel() {
 
     setPacientes([]);
     setConcluidos([]);
-    await supabase.from("pacientes").delete().not("id", "is", null);
+    await gravar("DELETE", { tudo: true });
   }
 
   const emAtendimentoCount = useMemo(
@@ -262,6 +305,12 @@ function Painel() {
             Limpar histórico completo
           </button>
         </header>
+
+        {falhaConexao && (
+          <p className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">
+            Sem conexão com o banco. Tentando novamente...
+          </p>
+        )}
 
         <div className="flex gap-3 mb-6">
           <div className="rounded-xl border border-clinic-line bg-white px-4 py-2.5">
@@ -331,7 +380,7 @@ function Painel() {
               ))}
             </ul>
           )
-        ) : carregandoConcluidos ? (
+        ) : carregando ? (
           <p className="text-clinic-muted text-sm">Carregando concluídos...</p>
         ) : concluidos.length === 0 ? (
           <div className="rounded-card border border-dashed border-clinic-line bg-white px-6 py-14 text-center">

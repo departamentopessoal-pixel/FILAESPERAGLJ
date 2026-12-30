@@ -24,26 +24,20 @@ demissional) por ordem de chegada.
   precisa, conforme o caso) — isso evita que alguém saia sem passar por um
   exame que precisava fazer.
 
-  O painel atualiza sozinho em tempo real (via Supabase Realtime), então dá
+  O painel atualiza sozinho a cada 3 segundos, então dá
   pra abrir em mais de um computador/celular da equipe ao mesmo tempo, cada
   um cuidando de uma sala.
 
 A raiz do site (`/`) não mostra nada — só redireciona para `/lancamento`,
 que é o único link que deve ser passado para a equipe de tráfego.
 
-## 1. Configurar o Supabase
+## 1. Configurar o Neon
 
-1. Crie um projeto em [supabase.com](https://supabase.com) (se ainda não
-   tiver um).
-2. Vá em **SQL Editor** e rode o conteúdo do arquivo `supabase/schema.sql`
-   deste projeto. Isso cria a tabela `pacientes`, habilita o Realtime e
-   configura as permissões de acesso.
-   - Se você já criou a tabela usando uma versão anterior deste projeto
-     (com `status_sala1` / `status_sala2`), rode em vez disso o
-     `supabase/migration-v2-separar-exames.sql`.
-3. Vá em **Project Settings > API** e copie:
-   - `Project URL`
-   - `anon public key`
+1. Crie um projeto em [neon.com](https://neon.com).
+2. Clique em **Connect** e copie a *connection string* (`postgresql://...`).
+
+A tabela `pacientes` é criada sozinha no primeiro acesso. Se preferir criar
+manualmente, rode `neon/schema.sql` no **SQL Editor** do Neon.
 
 ## 2. Rodar localmente no VS Code
 
@@ -53,8 +47,7 @@ cp .env.local.example .env.local
 ```
 
 Abra o `.env.local` e preencha:
-- `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY` — do seu
-  projeto Supabase.
+- `DATABASE_URL` — a connection string do Neon.
 - `NEXT_PUBLIC_ATENDIMENTO_SENHA` — a senha que a equipe vai digitar para
   acessar `/atendimento` (padrão: `123456`).
 
@@ -70,10 +63,9 @@ Acesse `http://localhost:3000/lancamento` (Tela 1) e
 1. Suba este projeto para um repositório no GitHub.
 2. Em [vercel.com](https://vercel.com), clique em **New Project** e importe
    o repositório.
-3. Em **Environment Variables**, adicione as três variáveis do
+3. Em **Environment Variables**, adicione as duas variáveis do
    `.env.local`:
-   - `NEXT_PUBLIC_SUPABASE_URL`
-   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - `DATABASE_URL`
    - `NEXT_PUBLIC_ATENDIMENTO_SENHA`
 4. Clique em **Deploy**.
 
@@ -90,13 +82,10 @@ Acesse `http://localhost:3000/lancamento` (Tela 1) e
 
 ## Sobre a senha do painel
 
-`NEXT_PUBLIC_ATENDIMENTO_SENHA` é uma trava básica no navegador, não uma
-autenticação de verdade — qualquer pessoa com acesso ao código-fonte da
-página consegue ver a senha. Ela serve só para impedir que alguém clique
-sem querer ou que a equipe de tráfego (que não tem relação com os exames)
-acesse a tela por engano. Se no futuro for necessário um controle de acesso
-real (login por usuário, por exemplo), isso pode ser adicionado com o
-Supabase Auth.
+A senha é conferida no servidor (`app/api/pacientes/route.ts`), então não
+aparece no código da página, e sem ela não dá pra ver nem alterar a fila. É
+uma senha única para toda a equipe, sem login por usuário. Depois de trocar
+a senha na Vercel, é preciso fazer um novo deploy.
 
 ## Estrutura do projeto
 
@@ -105,14 +94,14 @@ app/
   page.tsx                    Redireciona "/" para "/lancamento"
   lancamento/page.tsx          Tela 1 — entrada na fila (equipe de tráfego)
   atendimento/page.tsx         Tela 2 — painel da equipe (com senha)
+  api/pacientes/route.ts       Leitura e gravação no banco (servidor)
   layout.tsx                   Layout raiz (fontes e metadados)
   globals.css                  Estilos globais / Tailwind
 lib/
-  supabaseClient.ts            Cliente do Supabase
+  db.ts                        Conexão com o Neon
   types.ts                     Tipos e rótulos dos exames
-supabase/
-  schema.sql                    Script de criação da tabela no Supabase
-  migration-v2-separar-exames.sql  Migração para quem já tinha a versão antiga
+neon/
+  schema.sql                   Script da tabela (opcional)
 ```
 
 ## Personalizações comuns
